@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Luxury Pattern Generator</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0a0a0a; overflow: hidden; font-family: 'Helvetica Neue', sans-serif; }
+  canvas { display: block; position: fixed; top: 0; left: 0; }
+
+  .controls {
+    position: fixed;
+    bottom: 28px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 12px;
+    z-index: 10;
+  }
+
+  .btn {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    border: 1.5px solid rgba(197, 164, 78, 0.4);
+    background: rgba(10, 10, 10, 0.7);
+    backdrop-filter: blur(8px);
+    cursor: pointer;
+    transition: all 0.4s ease;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .btn:hover { border-color: rgba(197, 164, 78, 0.8); transform: scale(1.1); }
+  .btn.active { border-color: #c5a44e; box-shadow: 0 0 12px rgba(197, 164, 78, 0.3); }
+
+  .btn::after {
+    content: '';
+    position: absolute;
+    inset: 6px;
+    border-radius: 50%;
+  }
+
+  .btn[data-pattern="0"]::after { background: #0d2b2b; }
+  .btn[data-pattern="1"]::after { background: #0a0a0a; border: 1px solid rgba(197, 164, 78, 0.3); }
+  .btn[data-pattern="2"]::after { background: #8b1a1a; }
+
+  .label {
+    position: fixed;
+    top: 28px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: rgba(197, 164, 78, 0.5);
+    font-size: 11px;
+    letter-spacing: 4px;
+    text-transform: uppercase;
+    transition: opacity 0.6s ease;
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  .panel {
+    position: fixed;
+    bottom: 24px;
+    right: 24px;
+    background: rgba(10, 10, 10, 0.85);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(197, 164, 78, 0.15);
+    border-radius: 12px;
+    padding: 16px 20px;
+    z-index: 20;
+    min-width: 220px;
+    max-height: 70vh;
+    overflow-y: auto;
+    transition: opacity 0.3s ease;
+  }
+
+  .panel::-webkit-scrollbar { width: 3px; }
+  .panel::-webkit-scrollbar-thumb { background: rgba(197,164,78,0.2); border-radius: 2px; }
+
+  .panel-title {
+    font-size: 9px;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    color: rgba(197, 164, 78, 0.45);
+    margin-bottom: 14px;
+  }
+
+  .panel-divider {
+    height: 1px;
+    background: rgba(197,164,78,0.1);
+    margin: 14px 0;
+  }
+
+  .param { margin-bottom: 12px; }
+  .param:last-child { margin-bottom: 0; }
+
+  .param-label {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 5px;
+  }
+
+  .param-name {
+    font-size: 10px;
+    color: rgba(197, 164, 78, 0.6);
+    letter-spacing: 1px;
+    text-transform: uppercase;
+  }
+
+  .param-value {
+    font-size: 10px;
+    color: rgba(197, 164, 78, 0.8);
+    font-variant-numeric: tabular-nums;
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 2px;
+    background: rgba(197, 164, 78, 0.15);
+    border-radius: 1px;
+    outline: none;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #c5a44e;
+    cursor: pointer;
+    box-shadow: 0 0 6px rgba(197, 164, 78, 0.4);
+  }
+</style>
+</head>
+<body>
+
+<canvas id="main"></canvas>
+<canvas id="overlay" style="pointer-events:none;"></canvas>
+
+<div class="label" id="label">Art Deco Geometric</div>
+
+<div class="controls">
+  <button class="btn active" data-pattern="0"></button>
+  <button class="btn" data-pattern="1"></button>
+  <button class="btn" data-pattern="2"></button>
+</div>
+
+<div class="panel" id="panel"></div>
+
+<script>
+// === DUAL CANVAS SETUP ===
+const mainCanvas = document.getElementById('main');
+const overlayCanvas = document.getElementById('overlay');
+const ctx = mainCanvas.getContext('2d');
+const octx = overlayCanvas.getContext('2d');
+const label = document.getElementById('label');
+const panel = document.getElementById('panel');
+const labels = ['Art Deco Geometric', 'Art Deco Scallop', 'Flowing Waves'];
+let W, H, dpr;
+let currentPattern = 0;
+let fadeAlpha = 1;
+let transitionPhase = 'none';
+let transitionTarget = 0;
+
+// === MOUSE TRACKING ===
+let mouseX = W * 0.5, mouseY = H * 0.5;
+let mouseActive = false;
+let mouseDecay = 0; // 0 = no mouse influence, 1 = full
+
+document.addEventListener('mousemove', (e) => {
+  mouseX = e.clientX;
+  mouseY = e.clientY;
+  mouseActive = true;
+  mouseDecay = 1;
+});
+document.addEventListener('mouseleave', () => { mouseActive = false; });
+
+function resize() {
+  dpr = window.devicePixelRatio || 1;
+  W = window.innerWidth;
+  H = window.innerHeight;
+  for (const c of [mainCanvas, overlayCanvas]) {
+    c.width = W * dpr;
+    c.height = H * dpr;
+    c.style.width = W + 'px';
+    c.style.height = H + 'px';
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+resize();
+window.addEventListener('resize', resize);
+
+// === PARAMETERS ===
+const params = {
+  geo_cellSize:    { val: 72,   min: 30,  max: 140, step: 1,    label: 'Cell Size' },
+  geo_strokeW:     { val: 0.8,  min: 0.3, max: 3,   step: 0.1,  label: 'Stroke' },
+  geo_shimmerSpd:  { val: 0.4,  min: 0.05,max: 2,   step: 0.05, label: 'Shimmer Speed' },
+  geo_shimmerAmt:  { val: 0.25, min: 0,   max: 0.5, step: 0.01, label: 'Shimmer Depth' },
+  geo_waveScale:   { val: 0.008,min:0.001,max: 0.04,step: 0.001,label: 'Wave Scale' },
+
+  sca_fanW:        { val: 44,   min: 20,  max: 100, step: 1,    label: 'Fan Width' },
+  sca_fanH:        { val: 28,   min: 12,  max: 60,  step: 1,    label: 'Fan Height' },
+  sca_rings:       { val: 4,    min: 1,   max: 8,   step: 1,    label: 'Rings' },
+  sca_strokeW:     { val: 0.7,  min: 0.3, max: 3,   step: 0.1,  label: 'Stroke' },
+  sca_shimmerSpd:  { val: 0.35, min: 0.05,max: 2,   step: 0.05, label: 'Shimmer Speed' },
+
+  wav_lines:       { val: 35,   min: 8,   max: 80,  step: 1,    label: 'Line Count' },
+  wav_amplitude:   { val: 55,   min: 10,  max: 150, step: 1,    label: 'Amplitude' },
+  wav_noiseScale:  { val: 0.0025,min:0.0005,max:0.01,step:0.0005,label: 'Noise Scale' },
+  wav_driftSpeed:  { val: 0.04, min: 0.005,max: 0.2, step: 0.005,label: 'Drift Speed' },
+  wav_dashLen:     { val: 2.5,  min: 0.5, max: 12,  step: 0.5,  label: 'Dash Length' },
+  wav_dashGap:     { val: 3.5,  min: 0,   max: 12,  step: 0.5,  label: 'Dash Gap' },
+  wav_strokeW:     { val: 0.6,  min: 0.3, max: 3,   step: 0.1,  label: 'Stroke' },
+
+  // Global luxury motion
+  lux_sweepSpd:    { val: 0.07, min: 0.01,max: 0.3, step: 0.01, label: 'Light Sweep' },
+  lux_sweepWidth:  { val: 0.35, min: 0.1, max: 0.8, step: 0.05, label: 'Sweep Width' },
+  lux_sweepInt:    { val: 0.4,  min: 0,   max: 1,   step: 0.05, label: 'Sweep Intensity' },
+  lux_breathSpd:   { val: 0.08, min: 0.02,max: 0.3, step: 0.01, label: 'Breathe Speed' },
+  lux_breathAmt:   { val: 0.012,min: 0,   max: 0.04,step: 0.002,label: 'Breathe Amount' },
+  lux_particles:   { val: 10,   min: 0,   max: 30,  step: 1,    label: 'Gold Particles' },
+  lux_particleFade:{ val: 0.985,min: 0.95,max: 0.999,step:0.001,label: 'Particle Trail' },
+};
+
+const patternParams = [
+  ['geo_cellSize','geo_strokeW','geo_shimmerSpd','geo_shimmerAmt','geo_waveScale'],
+  ['sca_fanW','sca_fanH','sca_rings','sca_strokeW','sca_shimmerSpd'],
+  ['wav_lines','wav_amplitude','wav_noiseScale','wav_driftSpeed','wav_dashLen','wav_dashGap','wav_strokeW'],
+];
+const luxParams = ['lux_sweepSpd','lux_sweepWidth','lux_sweepInt','lux_breathSpd','lux_breathAmt','lux_particles','lux_particleFade'];
+
+function fmtVal(p) {
+  return p.val % 1 === 0 ? p.val : p.val.toFixed(p.step < 0.01 ? 3 : p.step < 0.1 ? 2 : 1);
+}
+
+function buildSliders(keys, container) {
+  let html = '';
+  for (const key of keys) {
+    const p = params[key];
+    html += `<div class="param">
+      <div class="param-label">
+        <span class="param-name">${p.label}</span>
+        <span class="param-value" id="v_${key}">${fmtVal(p)}</span>
+      </div>
+      <input type="range" id="r_${key}" min="${p.min}" max="${p.max}" step="${p.step}" value="${p.val}">
+    </div>`;
+  }
+  return html;
+}
+
+function buildPanel() {
+  const keys = patternParams[currentPattern];
+  let html = `<div class="panel-title">${labels[currentPattern]}</div>`;
+  html += buildSliders(keys);
+  html += `<div class="panel-divider"></div>`;
+  html += `<div class="panel-title">Luxury Motion</div>`;
+  html += buildSliders(luxParams);
+  panel.innerHTML = html;
+
+  for (const key of [...keys, ...luxParams]) {
+    const slider = document.getElementById('r_' + key);
+    const valEl = document.getElementById('v_' + key);
+    slider.addEventListener('input', () => {
+      params[key].val = parseFloat(slider.value);
+      valEl.textContent = fmtVal(params[key]);
+    });
+  }
+}
+buildPanel();
+
+// === PATTERN SWITCHING ===
+document.querySelectorAll('.btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const target = parseInt(btn.dataset.pattern);
+    if (target === currentPattern || transitionPhase !== 'none') return;
+    transitionPhase = 'out';
+    transitionTarget = target;
+    document.querySelectorAll('.btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    label.style.opacity = '0';
+    panel.style.opacity = '0';
+  });
+});
+
+// === SIMPLEX NOISE ===
+const perm = new Uint8Array(512);
+const grad3 = [[1,1,0],[-1,1,0],[1,-1,0],[-1,-1,0],[1,0,1],[-1,0,1],[1,0,-1],[-1,0,-1],[0,1,1],[0,-1,1],[0,1,-1],[0,-1,-1]];
+(function() {
+  const p = [];
+  for (let i = 0; i < 256; i++) p[i] = i;
+  for (let i = 255; i > 0; i--) { const j = Math.floor(Math.random()*(i+1)); [p[i],p[j]]=[p[j],p[i]]; }
+  for (let i = 0; i < 512; i++) perm[i] = p[i&255];
+})();
+
+function noise3d(x,y,z) {
+  const F3=1/3,G3=1/6;
+  const s=(x+y+z)*F3;
+  const i=Math.floor(x+s),j=Math.floor(y+s),k=Math.floor(z+s);
+  const t=(i+j+k)*G3;
+  const x0=x-(i-t),y0=y-(j-t),z0=z-(k-t);
+  let i1,j1,k1,i2,j2,k2;
+  if(x0>=y0){if(y0>=z0){i1=1;j1=0;k1=0;i2=1;j2=1;k2=0}else if(x0>=z0){i1=1;j1=0;k1=0;i2=1;j2=0;k2=1}else{i1=0;j1=0;k1=1;i2=1;j2=0;k2=1}}
+  else{if(y0<z0){i1=0;j1=0;k1=1;i2=0;j2=1;k2=1}else if(x0<z0){i1=0;j1=1;k1=0;i2=0;j2=1;k2=1}else{i1=0;j1=1;k1=0;i2=1;j2=1;k2=0}}
+  const x1=x0-i1+G3,y1=y0-j1+G3,z1=z0-k1+G3,x2=x0-i2+2*G3,y2=y0-j2+2*G3,z2=z0-k2+2*G3,x3=x0-1+3*G3,y3=y0-1+3*G3,z3=z0-1+3*G3;
+  const ii=i&255,jj=j&255,kk=k&255;
+  let n=0,tt;
+  tt=.6-x0*x0-y0*y0-z0*z0;if(tt>0){tt*=tt;const g=grad3[perm[ii+perm[jj+perm[kk]]]%12];n+=tt*tt*(g[0]*x0+g[1]*y0+g[2]*z0)}
+  tt=.6-x1*x1-y1*y1-z1*z1;if(tt>0){tt*=tt;const g=grad3[perm[ii+i1+perm[jj+j1+perm[kk+k1]]]%12];n+=tt*tt*(g[0]*x1+g[1]*y1+g[2]*z1)}
+  tt=.6-x2*x2-y2*y2-z2*z2;if(tt>0){tt*=tt;const g=grad3[perm[ii+i2+perm[jj+j2+perm[kk+k2]]]%12];n+=tt*tt*(g[0]*x2+g[1]*y2+g[2]*z2)}
+  tt=.6-x3*x3-y3*y3-z3*z3;if(tt>0){tt*=tt;const g=grad3[perm[ii+1+perm[jj+1+perm[kk+1]]]%12];n+=tt*tt*(g[0]*x3+g[1]*y3+g[2]*z3)}
+  return 32*n;
+}
+
+// === GOLD PARTICLES SYSTEM ===
+const goldParticles = [];
+function initParticles(count) {
+  goldParticles.length = 0;
+  for (let i = 0; i < count; i++) {
+    goldParticles.push({
+      x: Math.random() * W,
+      y: Math.random() * H,
+      vx: (Math.random() - 0.5) * 0.15,
+      vy: (Math.random() - 0.5) * 0.15,
+      size: 1 + Math.random() * 1.5,
+      brightness: Math.random(),
+      phase: Math.random() * Math.PI * 2,
+    });
+  }
+}
+initParticles(params.lux_particles.val);
+
+function updateParticles(time) {
+  const count = params.lux_particles.val;
+  while (goldParticles.length < count) {
+    goldParticles.push({
+      x: Math.random()*W, y: Math.random()*H,
+      vx: (Math.random()-0.5)*0.15, vy: (Math.random()-0.5)*0.15,
+      size: 1+Math.random()*1.5, brightness: Math.random(),
+      phase: Math.random()*Math.PI*2,
+    });
+  }
+  while (goldParticles.length > count) goldParticles.pop();
+
+  for (const p of goldParticles) {
+    p.x += p.vx + Math.sin(time * 0.1 + p.phase) * 0.08;
+    p.y += p.vy + Math.cos(time * 0.08 + p.phase) * 0.06;
+    if (p.x < -20) p.x = W + 20;
+    if (p.x > W + 20) p.x = -20;
+    if (p.y < -20) p.y = H + 20;
+    if (p.y > H + 20) p.y = -20;
+    p.brightness = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(time * 0.3 + p.phase));
+  }
+}
+
+function drawParticles() {
+  for (const p of goldParticles) {
+    const alpha = p.brightness * 0.5;
+
+    // Core dot
+    octx.fillStyle = `rgba(220, 195, 110, ${alpha})`;
+    octx.beginPath();
+    octx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    octx.fill();
+
+    // Soft glow halo
+    const glow = octx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size * 8);
+    glow.addColorStop(0, `rgba(220, 195, 110, ${alpha * 0.12})`);
+    glow.addColorStop(0.4, `rgba(220, 195, 110, ${alpha * 0.04})`);
+    glow.addColorStop(1, 'rgba(220, 195, 110, 0)');
+    octx.fillStyle = glow;
+    octx.beginPath();
+    octx.arc(p.x, p.y, p.size * 8, 0, Math.PI * 2);
+    octx.fill();
+  }
+}
+
+// === DIAGONAL LIGHT SWEEP ===
+function drawLightSweep(time) {
+  const P = params;
+  const sweepPos = (time * P.lux_sweepSpd.val) % 1.6 - 0.3; // loops -0.3 to 1.3
+  const sweepW = P.lux_sweepWidth.val;
+  const intensity = P.lux_sweepInt.val;
+
+  if (intensity <= 0) return;
+
+  // Diagonal: project each pixel onto the diagonal axis (top-left to bottom-right)
+  const diag = Math.sqrt(W * W + H * H);
+  const grad = octx.createLinearGradient(
+    sweepPos * W - H * 0.3, sweepPos * H - W * 0.3,
+    sweepPos * W + H * 0.3, sweepPos * H + W * 0.3
+  );
+
+  const halfW = sweepW * 0.5;
+  grad.addColorStop(Math.max(0, 0.5 - halfW), 'rgba(255, 235, 180, 0)');
+  grad.addColorStop(0.5, `rgba(255, 235, 180, ${intensity * 0.08})`);
+  grad.addColorStop(Math.min(1, 0.5 + halfW), 'rgba(255, 235, 180, 0)');
+
+  octx.fillStyle = grad;
+  octx.fillRect(0, 0, W, H);
+}
+
+// === PATTERN 1: ART DECO GEOMETRIC (radius pulse wave) ===
+function drawGeometric(time) {
+  const P = params;
+  const cellSize = P.geo_cellSize.val;
+  const baseRadius = cellSize * 0.52;
+  const cols = Math.ceil(W/cellSize)+2;
+  const rows = Math.ceil(H/cellSize)+2;
+
+  ctx.fillStyle = '#0d2b2b';
+  ctx.fillRect(0,0,W,H);
+  ctx.lineCap = 'round';
+
+  // Vertical lines — rigid anchors (no path animation)
+  ctx.lineWidth = P.geo_strokeW.val;
+  for (let c=-1;c<=cols;c++) {
+    const x=c*cellSize;
+    const op=0.2+0.1*Math.sin(time*P.geo_shimmerSpd.val*0.75+c*0.15);
+    ctx.strokeStyle=`rgba(184,153,80,${op})`;
+    ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();
+  }
+
+  // Circles — radius ripple from cursor
+  const mInfluence = 200; // px radius of cursor influence
+  for (let r=-1;r<rows;r++) {
+    for (let c=-1;c<cols;c++) {
+      const cx=c*cellSize+cellSize/2, cy=r*cellSize+cellSize/2;
+      const distCenter=Math.sqrt((cx-W/2)**2+(cy-H/2)**2);
+      const distMouse=Math.sqrt((cx-mouseX)**2+(cy-mouseY)**2);
+
+      // Proximity glow: closer to cursor = brighter + larger
+      const proximity = Math.max(0, 1 - distMouse / mInfluence) * mouseDecay;
+
+      // Path animation: ripple from cursor position
+      const radiusPulse = baseRadius
+        + baseRadius * 0.06 * Math.sin(time * 0.3 + distCenter * 0.008)
+        + baseRadius * 0.1 * proximity * Math.sin(time * 2 - distMouse * 0.03);
+
+      ctx.lineWidth = P.geo_strokeW.val
+        + 0.15 * Math.sin(time * 0.25 + distCenter * 0.006)
+        + 0.6 * proximity;
+
+      const sh = 0.3
+        + P.geo_shimmerAmt.val * Math.sin(time*P.geo_shimmerSpd.val + distCenter*P.geo_waveScale.val)
+        + 0.35 * proximity;
+
+      ctx.strokeStyle=`rgba(184,153,80,${Math.min(0.9, sh)})`;
+      ctx.beginPath();ctx.arc(cx,cy,radiusPulse,0,Math.PI*2);ctx.stroke();
+    }
+  }
+
+  // Connecting arcs
+  ctx.lineWidth = P.geo_strokeW.val;
+  for (let r=-1;r<rows;r++) {
+    for (let c=-1;c<cols;c++) {
+      const cx=c*cellSize+cellSize/2, cy=r*cellSize;
+      const distCenter=Math.sqrt((cx-W/2)**2+(cy-H/2)**2);
+      const distMouse=Math.sqrt((cx-mouseX)**2+(cy-mouseY)**2);
+      const proximity = Math.max(0, 1 - distMouse / mInfluence) * mouseDecay;
+
+      const arcRadius = baseRadius * 0.75
+        + baseRadius * 0.04 * Math.sin(time * 0.3 + distCenter * 0.008 + 0.5)
+        + baseRadius * 0.06 * proximity * Math.sin(time * 2 - distMouse * 0.03);
+
+      const sh = 0.15 + 0.2*Math.sin(time*P.geo_shimmerSpd.val*0.88+distCenter*P.geo_waveScale.val*1.2+1.5) + 0.25 * proximity;
+      ctx.lineWidth = P.geo_strokeW.val + 0.4 * proximity;
+      ctx.strokeStyle=`rgba(184,153,80,${Math.min(0.85, sh)})`;
+      ctx.beginPath();ctx.arc(cx,cy,arcRadius,Math.PI*0.15,Math.PI*0.85);ctx.stroke();
+      ctx.beginPath();ctx.arc(cx,cy+cellSize,arcRadius,-Math.PI*0.85,-Math.PI*0.15);ctx.stroke();
+    }
+  }
+}
+
+function drawScallop(time) {
+  const P = params;
+  const fanW=P.sca_fanW.val, fanH=P.sca_fanH.val, rings=P.sca_rings.val;
+  const cols=Math.ceil(W/fanW)+3, rows=Math.ceil(H/fanH)+3;
+
+  ctx.fillStyle='#0a0a0a';
+  ctx.fillRect(0,0,W,H);
+  ctx.lineCap='round';
+
+  for (let r=-1;r<rows;r++) {
+    const offset=(((r%2)+2)%2)*(fanW/2);
+    for (let c=-1;c<cols;c++) {
+      const cx=c*fanW+offset, cy=r*fanH;
+      const dist=cx*0.7+cy*0.3;
+
+      // Mouse proximity
+      const distMouse = Math.sqrt((cx-mouseX)**2+((cy+fanH)-mouseY)**2);
+      const proximity = Math.max(0, 1 - distMouse / 180) * mouseDecay;
+
+      // Arc breathing + cursor opens fans wider
+      const breatheAngle = Math.sin(time * 0.2 + dist * 0.008) * 0.12 + proximity * 0.25;
+
+      for (let ring=0;ring<rings;ring++) {
+        const rr=fanW*0.48-ring*(fanW*0.48/rings)*0.85;
+        if(rr<=0) continue;
+
+        const ringBreath = breatheAngle * (1 + ring * 0.3);
+        const startA = Math.PI + ringBreath;
+        const endA = 0 - ringBreath;
+
+        const baseOp=0.15+ring*(0.35/rings);
+        const sh=baseOp+0.2*Math.sin(time*P.sca_shimmerSpd.val+dist*0.012+ring*0.8) + 0.3 * proximity;
+        ctx.lineWidth = P.sca_strokeW.val + (ring === 0 ? 0.2 * Math.max(0, sh - 0.3) : 0) + 0.5 * proximity;
+
+        const g=ring===0?[197,164,78]:[160,140,65];
+        ctx.strokeStyle=`rgba(${g[0]},${g[1]},${g[2]},${Math.min(0.9, Math.max(0.05,sh))})`;
+        ctx.beginPath();ctx.arc(cx,cy+fanH,rr,startA,endA);ctx.stroke();
+      }
+    }
+  }
+}
+
+function drawWaves(time) {
+  const P = params;
+  const lineCount=P.wav_lines.val;
+  const spacing=H/(lineCount-1)*1.2;
+  const t=time*P.wav_driftSpeed.val;
+
+  ctx.fillStyle='#8b1a1a';
+  ctx.fillRect(0,0,W,H);
+  ctx.lineWidth=P.wav_strokeW.val;
+  ctx.lineCap='round';
+
+  for (let i=0;i<lineCount;i++) {
+    const baseY=-spacing+i*spacing;
+    // Luminance banding: groups of 3-4 lines pulse together
+    const bandIdx = Math.floor(i / 3);
+    const bandPhase = bandIdx * 1.2;
+    const bandPulse = 0.5 + 0.5 * Math.sin(time * 0.15 + bandPhase);
+    const opacity = 0.12 + 0.35 * bandPulse * (0.7 + 0.3 * Math.sin(time * 0.2 + i * 0.3));
+
+    // Velocity variation: some lines drift faster
+    const speedMul = 0.7 + 0.6 * (0.5 + 0.5 * Math.sin(i * 0.7));
+
+    ctx.strokeStyle=`rgba(212,175,85,${Math.max(0.06,opacity)})`;
+    if(P.wav_dashGap.val>0){
+      ctx.setLineDash([P.wav_dashLen.val,P.wav_dashGap.val]);
+      ctx.lineDashOffset=-time*8*speedMul+i*7;
+    } else { ctx.setLineDash([]); }
+
+    // Draw wave in segments for variable stroke width (embroidery effect)
+    const segStep = 6;
+    let prevX = -10, prevY = baseY;
+    {
+      const nx = -10 * P.wav_noiseScale.val;
+      const ny = i * 0.12;
+      prevY = baseY + noise3d(nx,ny,t*speedMul)*P.wav_amplitude.val + noise3d(nx*2.2,ny*1.5,t*1.3*speedMul)*(P.wav_amplitude.val*0.36);
+    }
+
+    for (let x=-10+segStep; x<=W+10; x+=segStep) {
+      const nx=x*P.wav_noiseScale.val;
+      const ny=i*0.12;
+      const n1=noise3d(nx,ny,t*speedMul)*P.wav_amplitude.val;
+      const n2=noise3d(nx*2.2,ny*1.5,t*1.3*speedMul)*(P.wav_amplitude.val*0.36);
+      let curY=baseY+n1+n2;
+
+      // Mouse proximity: amplitude boost + brightness near cursor
+      const midY = (prevY + curY) * 0.5;
+      const distMouse = Math.sqrt((x-mouseX)**2+(midY-mouseY)**2);
+      const proximity = Math.max(0, 1 - distMouse / 160) * mouseDecay;
+      curY += proximity * 12 * Math.sin(time * 3 - distMouse * 0.02); // ripple near cursor
+
+      // Variable stroke + cursor thickening
+      const slope = Math.abs(curY - prevY) / segStep;
+      const widthMod = P.wav_strokeW.val + 0.4 * (1 - Math.min(slope * 3, 1)) + 0.2 * Math.sin(x * 0.015 + time * 0.4) + 0.8 * proximity;
+
+      // Boost opacity near cursor
+      const segOp = Math.min(0.9, opacity + 0.4 * proximity);
+      ctx.strokeStyle=`rgba(212,175,85,${Math.max(0.06, segOp)})`;
+      ctx.lineWidth = widthMod;
+
+      ctx.beginPath();
+      ctx.moveTo(prevX, prevY);
+      ctx.lineTo(x, curY);
+      ctx.stroke();
+
+      prevX = x;
+      prevY = curY;
+    }
+  }
+  ctx.setLineDash([]);
+  ctx.lineDashOffset=0;
+}
+
+// === RENDER LOOP ===
+const patternFns = [drawGeometric, drawScallop, drawWaves];
+let startTime = performance.now();
+
+function render() {
+  const time = (performance.now() - startTime) * 0.001;
+
+  // Transition state machine
+  if (transitionPhase === 'out') {
+    fadeAlpha -= 0.03;
+    if (fadeAlpha <= 0) {
+      fadeAlpha = 0;
+      currentPattern = transitionTarget;
+      label.textContent = labels[currentPattern];
+      transitionPhase = 'in';
+      buildPanel();
+      panel.style.opacity = '0';
+    }
+  } else if (transitionPhase === 'in') {
+    fadeAlpha += 0.03;
+    if (fadeAlpha >= 1) {
+      fadeAlpha = 1;
+      transitionPhase = 'none';
+      label.style.opacity = '1';
+      panel.style.opacity = '1';
+    }
+  }
+
+  // Mouse influence decays slowly when cursor stops
+  if (!mouseActive) mouseDecay = Math.max(0, mouseDecay - 0.008);
+
+  // === BREATHING SCALE ===
+  const breathe = 1 + params.lux_breathAmt.val * Math.sin(time * params.lux_breathSpd.val * Math.PI * 2);
+
+  // Draw pattern on main canvas
+  ctx.save();
+  ctx.globalAlpha = Math.max(0.01, fadeAlpha);
+  // Breathing: translate to center, scale, translate back
+  ctx.translate(W * 0.5, H * 0.5);
+  ctx.scale(breathe, breathe);
+  ctx.translate(-W * 0.5, -H * 0.5);
+  patternFns[currentPattern](time);
+  ctx.restore();
+
+  // === OVERLAY LAYER (light sweep + particles) ===
+  // Clear overlay fully each frame (transparent)
+  octx.clearRect(0, 0, W, H);
+
+  // Light sweep
+  drawLightSweep(time);
+
+  // Gold particles
+  updateParticles(time);
+  drawParticles();
+
+  requestAnimationFrame(render);
+}
+
+render();
+</script>
+</body>
+</html>
